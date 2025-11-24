@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <title>FRISA Analytics — Analizador</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+
+<body class="app-body">
+  <!-- HEADER FIJO -->
+  <header class="app-header">
+    <div class="app-header-left">
+      <div class="app-logo-mini">FR</div>
+      <div>
+        <div class="app-title">FRISA Analytics</div>
+        <div class="app-subtitle">Analizador de anillos de acero</div>
+      </div>
+    </div>
+    <div class="app-header-right">
+      <div class="status-pill">
+        🟢 Modelos listos: TM · XGBoost · GPT-4o
+      </div>
+      <a href="/" class="link-ghost" style="margin-left:8px;">Volver al inicio</a>
+    </div>
+  </header>
+
+  <!-- CONTENIDO PRINCIPAL -->
+  <main class="app-main">
+    <section class="app-grid">
+      <!-- COLUMNA IZQUIERDA: IMAGEN + CSV -->
+      <div class="panel">
+        <h2>Parte 1 — Imagen del anillo</h2>
+        <p class="panel-text">
+          Sube una imagen del anillo para obtener una clasificación automática (Teachable Machine)
+          y un reporte técnico generado con GPT-4o.
+        </p>
+
+        <!-- FORM IMAGEN -->
+        <form id="upload-form" class="img-form">
+          <label class="field-label">Imagen (JPG/PNG)</label>
+          <input type="file" id="image" name="image" accept="image/*" class="file-input" />
+
+          <div class="img-preview" id="preview">
+            <span class="placeholder">Vista previa de la imagen.</span>
+          </div>
+
+          <label class="field-label">Comentarios (opcional)</label>
+          <textarea
+            id="prompt"
+            name="prompt"
+            class="text-area"
+            placeholder="Ej: Línea 5, lote 82110, posible deformación radial…"
+          ></textarea>
+
+          <button type="submit" class="btn-primary" id="analyze-btn" disabled>
+            Analizar imagen
+            <span class="btn-sub">GPT-4o</span>
+          </button>
+
+          <div class="error-msg" id="error" style="display:none;"></div>
+        </form>
+
+        <!-- TM -->
+        <div class="panel-section">
+          <h3>Clasificación Teachable Machine</h3>
+          <div id="tm-result" class="result-box">
+            <span id="tm-label" class="placeholder">
+              Sube una imagen para ver la predicción del modelo Teachable Machine…
+            </span>
+          </div>
+        </div>
+
+        <!-- GPT -->
+        <div class="panel-section">
+          <div class="panel-header-row">
+            <h3>Reporte IA (GPT-4o)</h3>
+            <button class="btn-ghost" id="btn-copy-report" disabled>Copiar reporte</button>
+          </div>
+          <div id="result" class="result-box markdown">
+            <span class="placeholder">Aquí aparecerá el reporte del análisis del anillo.</span>
+          </div>
+        </div>
+
+        <hr class="panel-divider" />
+
+        <!-- PARTE 2: CSV -->
+        <h2>Parte 2 — Datos de proceso (CSV)</h2>
+        <p class="panel-text">
+          Sube un archivo CSV con los datos de proceso de varios anillos para estimar la
+          probabilidad de pandeamiento por pieza utilizando el modelo XGBoost entrenado.
+        </p>
+
+        <form id="data-form" class="img-form">
+          <label class="field-label">Archivo CSV con datos de anillos</label>
+          <input type="file" id="data-file" name="file" accept=".csv" class="file-input" />
+
+          <button type="submit" class="btn-primary" id="data-btn">
+            Analizar datos de proceso
+          </button>
+
+          <div class="error-msg" id="data-error" style="display:none;"></div>
+        </form>
+
+        <div class="panel-section">
+          <h3>Resultados por anillo</h3>
+          <div id="data-results" class="result-box">
+            <span class="placeholder">
+              Sube un archivo CSV con los campos adecuados para ver la probabilidad de pandeamiento por pieza.
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <!-- COLUMNA DERECHA: CHAT TÉCNICO IA -->
+      <div class="panel">
+        <h2>Chat técnico</h2>
+        <p class="panel-text">
+          Consulta dudas sobre criterios de calidad, interpretación de resultados o posibles causas
+          de defectos. El asistente está especializado en procesos de FRISA.
+        </p>
+
+        <ul class="chat-examples">
+          <li>“¿Qué significa un riesgo de pandeamiento del 70%?”</li>
+          <li>“¿Qué variables influyen más en el pandeamiento?”</li>
+          <li>“¿Qué acción tomarías con este anillo?”</li>
+        </ul>
+
+        <div id="chat-box" class="chat-box">
+          <div class="chat-row chat-row-bot">
+            <div class="chat-bubble chat-bubble-bot">
+              Hola, soy el asistente técnico de FRISA. Puedo ayudarte a interpretar la clasificación,
+              el riesgo de pandeamiento y sugerir acciones sobre los anillos analizados.
+            </div>
+          </div>
+        </div>
+
+        <form id="chat-form" class="chat-form">
+          <input
+            type="text"
+            id="chat-input"
+            class="chat-input"
+            placeholder="Haz una pregunta técnica…"
+          />
+          <button type="submit" class="btn-primary btn-chat">
+            Enviar
+          </button>
+        </form>
+
+        <div class="error-msg" id="chat-error" style="display:none;"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- SCRIPTS TEACHABLE MACHINE -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+
+  <!-- LÓGICA DE LA APP -->
+  <script>
+    // ========================
+    // ELEMENTOS DOM
+    // ========================
+    const form = document.getElementById("upload-form");
+    const imageInput = document.getElementById("image");
+    const promptInput = document.getElementById("prompt");
+    const btn = document.getElementById("analyze-btn");
+    const errorBox = document.getElementById("error");
+    const resultBox = document.getElementById("result");
+    const preview = document.getElementById("preview");
+    const tmLabel = document.getElementById("tm-label");
+    const btnCopyReport = document.getElementById("btn-copy-report");
+
+    const dataForm = document.getElementById("data-form");
+    const dataFileInput = document.getElementById("data-file");
+    const dataError = document.getElementById("data-error");
+    const dataResults = document.getElementById("data-results");
+
+    const chatBox = document.getElementById("chat-box");
+    const chatForm = document.getElementById("chat-form");
+    const chatInput = document.getElementById("chat-input");
+    const chatError = document.getElementById("chat-error");
+
+    let selectedFile = null;
+    let currentReportMd = "";
+
+    // ========================
+    // PREVIEW IMAGEN + TM
+    // ========================
+    imageInput.addEventListener("change", () => {
+      errorBox.style.display = "none";
+      errorBox.textContent = "";
+      const file = imageInput.files[0];
+      selectedFile = file || null;
+
+      if (file) {
+        btn.disabled = false;
+
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const dataUrl = e.target.result;
+
+          preview.innerHTML = "";
+          const img = document.createElement("img");
+          img.src = dataUrl;
+          img.style.maxHeight = "220px";
+          img.style.width = "100%";
+          img.style.objectFit = "contain";
+          preview.appendChild(img);
+
+          // Cuando la imagen se haya cargado, mandamos al modelo de Teachable Machine
+          setTimeout(() => {
+            if (img.complete) {
+              classifyWithTM(img);
+            }
+          }, 300);
+        };
+        reader.readAsDataURL(file);
+      } else {
+        btn.disabled = true;
+        preview.innerHTML = '<span class="placeholder">Vista previa de la imagen.</span>';
+        tmLabel.textContent =
+          "Sube una imagen para ver la predicción del modelo Teachable Machine...";
+      }
+    });
+
+    // ========================
+    // ENVÍO A /analyze (GPT)
+    // ========================
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      errorBox.style.display = "none";
+      errorBox.textContent = "";
+
+      if (!selectedFile) {
+        errorBox.textContent = "Primero selecciona una imagen.";
+        errorBox.style.display = "block";
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = "Analizando...";
+      resultBox.innerHTML = '<span class="placeholder">Generando reporte IA…</span>';
+
+      const formData = new FormData();
+      formData.append("image", selectedFile);
+      formData.append("prompt", promptInput.value || "");
+
+      try {
+        const response = await fetch("/analyze", {
+          method: "POST",
+          body: formData,
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.error || "Error al analizar la imagen.");
+        }
+
+        const analysis = data.analysis || "Sin análisis recibido.";
+        currentReportMd = analysis;
+        resultBox.textContent = analysis;
+        btnCopyReport.disabled = false;
+
+      } catch (err) {
+        console.error(err);
+        errorBox.textContent = err.message;
+        errorBox.style.display = "block";
+        resultBox.innerHTML =
+          '<span class="placeholder">Ocurrió un error. Intenta de nuevo.</span>';
+        btnCopyReport.disabled = true;
+      } finally {
+        btn.disabled = !selectedFile;
+        btn.textContent = "Analizar imagen";
+      }
+    });
+
+    // Copiar reporte
+    btnCopyReport.addEventListener("click", () => {
+      if (!currentReportMd) return;
+      navigator.clipboard.writeText(currentReportMd).then(
+        () => {
+          btnCopyReport.textContent = "Copiado";
+          setTimeout(() => (btnCopyReport.textContent = "Copiar reporte"), 1200);
+        },
+        () => {
+          btnCopyReport.textContent = "Error al copiar";
+          setTimeout(() => (btnCopyReport.textContent = "Copiar reporte"), 1200);
+        }
+      );
+    });
+
+    // ========================
+    // CSV → /analyze_data
+    // ========================
+    dataForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      dataError.style.display = "none";
+      dataError.textContent = "";
+      dataResults.innerHTML = "Procesando archivo, espera unos segundos…";
+
+      const file = dataFileInput.files[0];
+      if (!file) {
+        dataError.textContent = "Selecciona primero un archivo CSV.";
+        dataError.style.display = "block";
+        dataResults.innerHTML =
+          '<span class="placeholder">Sube un archivo CSV con datos de anillos para ver la probabilidad de pandeamiento por pieza.</span>';
+        return;
+      }
+
+      const formData = new FormData();
+      formData.append("file", file);
+
+      try {
+        const response = await fetch("/analyze_data", {
+          method: "POST",
+          body: formData,
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          let msg = data.error || "Error al analizar el archivo.";
+          if (data.missing_columns) {
+            msg += "\nColumnas faltantes: " + data.missing_columns.join(", ");
+          }
+          dataError.textContent = msg;
+          dataError.style.display = "block";
+          dataResults.innerHTML =
+            '<span class="placeholder">No se pudieron obtener resultados.</span>';
+          return;
+        }
+
+        const summary = data.summary;
+        const results = data.results || [];
+
+        let html = "";
+        html += `<div style="margin-bottom:8px;">
+          <b>Resumen:</b><br>
+          Total filas en archivo: ${summary.total_filas_archivo}<br>
+          Filas evaluadas: ${summary.filas_evaluadas}<br>
+          Piezas con pandeamiento probable (≥50%): ${summary.piezas_con_pandeamiento_probable}
+        </div>`;
+
+        if (results.length === 0) {
+          html += "<div>No hubo filas con datos suficientes para evaluar.</div>";
+        } else {
+          html += '<table><thead><tr>';
+          html += "<th>Fila (índice)</th><th>Prob. Panda</th><th>Etiqueta</th>";
+          html += "</tr></thead><tbody>";
+
+          for (const r of results) {
+            const pct = (r.prob_panda * 100).toFixed(1) + "%";
+            const riskClass = r.label === "Pandeamiento probable" ? "row-risk-high" : "";
+            html += `<tr class="${riskClass}">
+              <td>${r.row_index}</td>
+              <td>${pct}</td>
+              <td>${r.label}</td>
+            </tr>`;
+          }
+
+          html += "</tbody></table>";
+        }
+
+        dataResults.innerHTML = html;
+      } catch (err) {
+        console.error(err);
+        dataError.textContent = "Error de red o del servidor al analizar el archivo.";
+        dataError.style.display = "block";
+        dataResults.innerHTML =
+          '<span class="placeholder">No se pudieron obtener resultados.</span>';
+      }
+    });
+
+    // ========================
+    // CHAT TÉCNICO /chat
+    // ========================
+    chatForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      chatError.style.display = "none";
+      chatError.textContent = "";
+
+      const msg = chatInput.value.trim();
+      if (!msg) return;
+
+      appendChatBubble(msg, "user");
+      chatInput.value = "";
+
+      const pendingId = appendChatBubble("Escribiendo respuesta…", "bot", true);
+
+      try {
+        const res = await fetch("/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: msg }),
+        });
+
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || "Error en el chat técnico.");
+        }
+
+        replaceChatBubble(pendingId, data.reply, "bot");
+      } catch (err) {
+        console.error(err);
+        chatError.textContent = err.message;
+        chatError.style.display = "block";
+        replaceChatBubble(pendingId, "Hubo un error al obtener la respuesta.", "bot");
+      }
+    });
+
+    function appendChatBubble(text, who = "bot", pending = false) {
+      const row = document.createElement("div");
+      row.classList.add("chat-row", who === "user" ? "chat-row-user" : "chat-row-bot");
+
+      const bubble = document.createElement("div");
+      bubble.classList.add("chat-bubble", who === "user" ? "chat-bubble-user" : "chat-bubble-bot");
+      bubble.textContent = text;
+
+      const id = "msg-" + Date.now() + "-" + Math.random().toString(36).slice(2);
+      bubble.dataset.msgId = id;
+
+      row.appendChild(bubble);
+      chatBox.appendChild(row);
+      chatBox.scrollTop = chatBox.scrollHeight;
+
+      if (pending) return id;
+      return null;
+    }
+
+    function replaceChatBubble(msgId, text, who = "bot") {
+      const bubbles = chatBox.querySelectorAll("[data-msg-id]");
+      bubbles.forEach((b) => {
+        if (b.dataset.msgId === msgId) {
+          b.textContent = text;
+          b.className = "";
+          b.classList.add("chat-bubble", who === "user" ? "chat-bubble-user" : "chat-bubble-bot");
+        }
+      });
+      chatBox.scrollTop = chatBox.scrollHeight;
+    }
+
+    // ========================
+    // TEACHABLE MACHINE
+    // ========================
+    const URL_TM = "https://teachablemachine.withgoogle.com/models/YZ18XjLQF/";
+    let tmModel;
+    let tmMaxClasses;
+
+    async function loadTMModel() {
+      try {
+        const modelURL = URL_TM + "model.json";
+        const metadataURL = URL_TM + "metadata.json";
+        tmModel = await tmImage.load(modelURL, metadataURL);
+        tmMaxClasses = tmModel.getTotalClasses();
+        console.log("Modelo Teachable Machine cargado");
+      } catch (err) {
+        console.error("Error cargando modelo TM:", err);
+        tmLabel.textContent = "No se pudo cargar el modelo Teachable Machine.";
+      }
+    }
+
+    async function classifyWithTM(imageElement) {
+      try {
+        if (!tmModel) {
+          tmLabel.textContent = "Cargando modelo de Teachable Machine...";
+          return;
+        }
+
+        const prediction = await tmModel.predict(imageElement);
+        let resultText = "";
+        for (let i = 0; i < tmMaxClasses; i++) {
+          const p = prediction[i];
+          resultText += `${p.className}: ${(p.probability * 100).toFixed(1)}%<br>`;
+        }
+        tmLabel.innerHTML = resultText;
+      } catch (err) {
+        console.error(err);
+        tmLabel.textContent =
+          "Ocurrió un error al clasificar la imagen con Teachable Machine.";
+      }
+    }
+
+    loadTMModel();
+  </script>
+</body>
+</html>
